@@ -218,7 +218,8 @@ uvicorn main:app --reload     # sem DATABASE_URL, grava em denuncias.json (só d
 | GET | `/` | Formulário de denúncia (HTML) |
 | POST | `/denunciar` | Registra denúncia (form-data) |
 | GET | `/api/cep/{cep}` | Consulta endereço no ViaCEP |
-| GET | `/admin/denuncias` | Lista denúncias (HTML) |
+| GET | `/admin/denuncias` | Painel administrativo (HTML) |
+| GET | `/api/denuncias` | Lista as denúncias em JSON, da mais recente para a mais antiga (consumido pelo painel) |
 | GET | `/health` | `{"status": "ok", "version": "X.Y.Z"}` |
 | GET | `/metrics` | Métricas no formato Prometheus |
 
@@ -285,7 +286,7 @@ Rollback manual pelo workflow `rollback.yml`, com a simulação documentada em
 
 | # | Risco | Impacto | Probab. | Mitigação | Situação |
 |---|---|---|---|---|---|
-| 1 | **Painel `/admin/denuncias` e `/api` sem autenticação**: qualquer pessoa com acesso à rede lê as denúncias | Alto | Média | Nenhuma ainda; recomendado autenticação (OAuth/JWT) e rede restrita | 🔴 Aberto |
+| 1 | **Painel `/admin/denuncias` e `/api/denuncias` sem autenticação**: qualquer pessoa com acesso à rede lê as denúncias | Alto | Média | Nenhuma ainda; recomendado autenticação (OAuth/JWT) e rede restrita | 🔴 Aberto |
 | 2 | Quebra do anonimato por logs ou métricas | Alto | Baixa | Logs sem IP, sem corpo de requisição e sem dados da denúncia; teste automatizado do formato do log | 🟢 Mitigado |
 | 3 | Dependência Python com vulnerabilidade conhecida | Médio | Média | `pip-audit` no CI e no CD; Dependabot semanal | 🟢 Mitigado |
 | 4 | Imagem de container com CVE crítica | Alto | Média | Varredura Trivy antes de publicar; bloqueio em CRITICAL com correção | 🟢 Mitigado |
@@ -295,7 +296,7 @@ Rollback manual pelo workflow `rollback.yml`, com a simulação documentada em
 | 8 | Perda de dados do banco | Alto | Baixa | Volume persistente; **sem backup automatizado** | 🟡 Parcial |
 | 9 | Indisponibilidade do ViaCEP | Baixo | Média | Timeout de 5 s e degradação graciosa (denúncia é salva sem o endereço); métrica `viacep_consultas_total` | 🟢 Mitigado |
 | 10 | `/metrics` exposto publicamente | Baixo | Média | Em produção, restringir por rede/proxy; no compose, Prometheus e Grafana ficam só em `localhost` | 🟡 Parcial |
-| 11 | Formulário ainda aponta para o protótipo AWS | Médio | Alta | Ver [limitações](#️-limitações-conhecidas) | 🔴 Aberto |
+| 11 | XSS armazenado: texto anônimo das denúncias exibido no painel administrativo | Alto | Média | O painel escapa todo texto antes de exibir; teste automatizado garante o uso do escape | 🟢 Mitigado |
 
 ### Post-mortem: falha da release v1.1.0
 
@@ -344,7 +345,7 @@ Incidente **simulado de propósito** na A2 para exercitar o rollback.
 ├── scripts/gerar_trafego.py        # Gerador de tráfego para o dashboard
 ├── templates/                      # Templates Jinja2
 ├── main.py                         # Aplicação FastAPI (métricas e logs incluídos)
-├── test_*.py                       # Testes (integração, health, persistência, observabilidade)
+├── test_*.py                       # Testes (integração, health, persistência, observabilidade, frontend)
 ├── Dockerfile  docker-compose.yml
 ├── pytest.ini  requirements.txt
 └── .flake8  .dockerignore
@@ -356,10 +357,7 @@ Incidente **simulado de propósito** na A2 para exercitar o rollback.
 
 - O ambiente de homologação é **simulado** (efêmero, roda no runner do GitHub Actions);
   o dashboard é exibido a partir da execução local do `docker compose`.
-- `/admin/denuncias` ainda não tem autenticação (risco 1).
-- O formulário (`index.html`) e o painel (`admin.html`) ainda são os do protótipo AWS e
-  enviam/leem do API Gateway, não da API FastAPI. A gravação no PostgreSQL e as métricas
-  valem para os endpoints da API (`POST /denunciar` etc.).
+- `/admin/denuncias` e `/api/denuncias` ainda não têm autenticação (risco 1).
 - Sem migrações de esquema (a tabela é criada na inicialização, se não existir).
 - Sem alertas automáticos nem backup do banco.
 

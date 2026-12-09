@@ -344,6 +344,17 @@ async def registrar_denuncia(
     }
 
 
+@app.get("/api/denuncias", response_class=JSONResponse)
+async def api_denuncias():
+    """Lista as denúncias (mais recentes primeiro). Consumido pelo painel administrativo.
+
+    Atenção: ainda sem autenticação (risco documentado no README).
+    """
+    denuncias = await run_in_threadpool(carregar_denuncias)
+    denuncias = sorted(denuncias, key=lambda d: d.get("data_registro", ""), reverse=True)
+    return {"denuncias": denuncias, "total": len(denuncias)}
+
+
 @app.get("/admin/denuncias", response_class=HTMLResponse)
 async def listar_denuncias(request: Request):
     denuncias = await run_in_threadpool(carregar_denuncias)
