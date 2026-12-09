@@ -235,13 +235,13 @@
     <strong>Contatos de Emergência:</strong><br/>
     📞 190 — Polícia Militar &nbsp;|&nbsp; 📞 Disque 100 — Direitos Humanos
     <br/>
-    <a class="admin-link" href="admin.html">Painel Administrativo →</a>
+    <a class="admin-link" href="/admin/denuncias">Painel Administrativo →</a>
   </div>
 </div>
 
 <script>
-  // ⚠️ Substitua pela URL do seu API Gateway após o deploy
-  const API_URL = "https://cr8zw9p6v2.execute-api.us-east-1.amazonaws.com/prod";
+  // Mesma origem: o formulário envia direto para a API FastAPI que serve esta página.
+  const API_URL = "";
 
   async function enviarDenuncia() {
     const btn = document.getElementById("btn-enviar");
@@ -274,8 +274,8 @@
     try {
       const res = await fetch(`${API_URL}/denunciar`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(campos),
+        // form-urlencoded: é o formato que o POST /denunciar (Form) espera
+        body: new URLSearchParams(campos),
       });
 
       const data = await res.json();

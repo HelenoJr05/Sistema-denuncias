@@ -158,7 +158,7 @@
   <div>
     <h1>📋 Painel Administrativo</h1>
     <p>Sistema de Denúncias Anônimas — Combate à Homofobia</p>
-    <a class="btn-back" href="index.html">← Voltar ao formulário</a>
+    <a class="btn-back" href="/">← Voltar ao formulário</a>
   </div>
   <div style="display:flex;gap:10px;">
     <button class="btn btn-secondary" onclick="carregarDenuncias()">🔄 Atualizar</button>
@@ -204,8 +204,15 @@
 </div>
 
 <script>
-  // ⚠️ Substitua pela URL do seu API Gateway após o deploy
-  const API_URL = "https://cr8zw9p6v2.execute-api.us-east-1.amazonaws.com/prod";
+  // Mesma origem: lê as denúncias da API FastAPI (que grava no PostgreSQL).
+  const API_URL = "";
+
+  // Os textos vêm de denúncias anônimas: nunca inserir no HTML sem escapar.
+  function esc(valor) {
+    const div = document.createElement("div");
+    div.textContent = valor == null ? "" : String(valor);
+    return div.innerHTML.replace(/"/g, "&quot;");
+  }
 
   let todasDenuncias = [];
 
@@ -215,7 +222,8 @@
     document.getElementById("empty").style.display = "none";
 
     try {
-      const res = await fetch(`${API_URL}/admin/denuncias`);
+      const res = await fetch(`${API_URL}/api/denuncias`);
+      if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
       todasDenuncias = data.denuncias || [];
       renderizar(todasDenuncias);
@@ -266,13 +274,13 @@
 
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td><span class="protocolo-code">${d.protocolo || "—"}</span></td>
-        <td>${d.data_hora_formatada || d.data_ocorrido || "—"}</td>
-        <td>${d.tipo_ocorrido || "—"}</td>
-        <td class="truncate" title="${d.local_ocorrido || ""}">${d.local_ocorrido || "—"}</td>
-        <td class="truncate" title="${d.descricao_ocorrido || ""}">${d.descricao_ocorrido || "—"}</td>
-        <td><span class="badge ${badgeClass}">${d.status || "—"}</span></td>
-        <td style="white-space:nowrap">${dataRegistro}</td>
+        <td><span class="protocolo-code">${esc(d.protocolo) || "—"}</span></td>
+        <td>${esc(d.data_hora_formatada || d.data_ocorrido) || "—"}</td>
+        <td>${esc(d.tipo_ocorrido) || "—"}</td>
+        <td class="truncate" title="${esc(d.local_ocorrido)}">${esc(d.local_ocorrido) || "—"}</td>
+        <td class="truncate" title="${esc(d.descricao_ocorrido)}">${esc(d.descricao_ocorrido) || "—"}</td>
+        <td><span class="badge ${badgeClass}">${esc(d.status) || "—"}</span></td>
+        <td style="white-space:nowrap">${esc(dataRegistro)}</td>
       `;
       tbody.appendChild(tr);
     });
