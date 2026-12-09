@@ -59,7 +59,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "blue",
                 "value": null
               }
             ]
@@ -69,7 +69,8 @@
       },
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
+        "textMode": "name",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -117,13 +118,31 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "NO AR",
+                  "color": "green",
+                  "index": 0
+                },
+                "0": {
+                  "text": "FORA DO AR",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
+        "textMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -175,6 +194,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
+        "textMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -234,6 +254,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
+        "textMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -293,6 +314,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
+        "textMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -344,6 +366,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "area",
+        "textMode": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
