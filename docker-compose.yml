@@ -35,11 +35,81 @@ services:
       DENUNCIAS_FILE: /data/denuncias.json
     volumes:
       - denuncias_data:/data
+    labels:
+      # Marca o container para o Promtail coletar os logs (perfil "observability")
+      logging: promtail
     depends_on:
       db:
         condition: service_healthy
     restart: unless-stopped
 
+  # ───────────── Observabilidade (suba com: docker compose --profile observability up -d) ─────────────
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.2.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-loki
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.2.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-promtail
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      # Somente leitura: o Promtail só descobre os containers e lê seus logs
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-grafana
+    environment:
+      # Senha vem do ambiente (.env); o padrão vale só para demonstração local.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # Visualização do dashboard sem login (somente leitura, só em localhost)
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/denuncias.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
 volumes:
   pgdata:
   denuncias_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:

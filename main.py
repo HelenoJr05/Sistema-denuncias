@@ -2,7 +2,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 import json
+import logging
 import os
+import sys
 import time
 import uuid
 
@@ -10,8 +12,11 @@ import httpx
 import psycopg
 from fastapi import FastAPI, Request, Form
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
+from prometheus_client import (
+    CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest,
+)
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -21,6 +26,64 @@ APP_VERSION = os.getenv("APP_VERSION", "dev")
 #   - com DATABASE_URL definida  -> PostgreSQL (modo usado no docker compose)
 #   - sem DATABASE_URL           -> arquivo JSON (desenvolvimento local e testes)
 DENUNCIAS_FILE = os.getenv("DENUNCIAS_FILE", "denuncias.json")
+
+
+# ─────────────────────────────────────────────
+# Observabilidade: logs estruturados (JSON) e métricas (Prometheus)
+# ─────────────────────────────────────────────
+
+class JsonFormatter(logging.Formatter):
+    """Uma linha JSON por evento, fácil de consultar no Loki/Grafana.
+
+    Sistema anônimo: nunca registramos IP, corpo da requisição nem dados da denúncia.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        evento = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "level": record.levelname,
+            "event": getattr(record, "event", record.getMessage()),
+            "version": APP_VERSION,
+        }
+        evento.update(getattr(record, "campos", {}))
+        if record.exc_info:
+            evento["erro"] = repr(record.exc_info[1])
+        return json.dumps(evento, ensure_ascii=False)
+
+
+logger = logging.getLogger("denuncias")
+if not logger.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(JsonFormatter())
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+# O log de acesso padrão do uvicorn traz o IP do cliente; usamos o nosso, sem IP.
+logging.getLogger("uvicorn.access").disabled = True
+
+
+def log_evento(evento: str, nivel: int = logging.INFO, **campos) -> None:
+    logger.log(nivel, evento, extra={"event": evento, "campos": campos})
+
+
+REQUISICOES = Counter(
+    "http_requests_total", "Total de requisições HTTP", ["method", "path", "status"]
+)
+LATENCIA = Histogram(
+    "http_request_duration_seconds", "Latência das requisições HTTP em segundos",
+    ["method", "path"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
+)
+EM_ANDAMENTO = Gauge("http_requests_in_progress", "Requisições HTTP em andamento")
+DENUNCIAS_REGISTRADAS = Counter(
+    "denuncias_registradas_total", "Denúncias registradas com sucesso"
+)
+CONSULTAS_VIACEP = Counter(
+    "viacep_consultas_total", "Consultas à API externa ViaCEP", ["resultado"]
+)
+APP_INFO = Gauge("app_info", "Versão da aplicação em execução", ["version"])
+APP_INFO.labels(version=APP_VERSION).set(1)
 
 
 def database_url() -> Optional[str]:
@@ -136,6 +199,44 @@ app = FastAPI(title="Sistema de Denúncias Anônimas - Homofobia", lifespan=life
 templates = Jinja2Templates(directory="templates")
 
 
+@app.middleware("http")
+async def observar_requisicoes(request: Request, call_next):
+    """Mede latência/tráfego/erros de cada requisição e registra um log JSON."""
+    if request.url.path == "/metrics":
+        return await call_next(request)
+
+    inicio = time.perf_counter()
+    status = 500
+    EM_ANDAMENTO.inc()
+    try:
+        resposta = await call_next(request)
+        status = resposta.status_code
+        return resposta
+    except Exception as erro:
+        log_evento("erro_nao_tratado", logging.ERROR, tipo=type(erro).__name__)
+        raise
+    finally:
+        duracao = time.perf_counter() - inicio
+        EM_ANDAMENTO.dec()
+        # Usa o padrão da rota (ex.: /api/cep/{cep}) para não criar uma série por valor
+        rota = request.scope.get("route")
+        caminho = getattr(rota, "path", "nao_encontrado")
+        REQUISICOES.labels(request.method, caminho, str(status)).inc()
+        LATENCIA.labels(request.method, caminho).observe(duracao)
+        log_evento(
+            "http_request",
+            logging.ERROR if status >= 500 else logging.INFO,
+            method=request.method, path=caminho, status=status,
+            duration_ms=round(duracao * 1000, 2),
+        )
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metricas():
+    """Endpoint de métricas no formato Prometheus (coletado pelo Prometheus)."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 # ─────────────────────────────────────────────
 # Integração com API pública: ViaCEP
 # ─────────────────────────────────────────────
@@ -148,6 +249,7 @@ async def buscar_endereco_por_cep(cep: str) -> dict:
     """
     cep_limpo = "".join(filter(str.isdigit, cep))
     if len(cep_limpo) != 8:
+        CONSULTAS_VIACEP.labels("cep_invalido").inc()
         return {}
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -155,9 +257,14 @@ async def buscar_endereco_por_cep(cep: str) -> dict:
             if response.status_code == 200:
                 dados = response.json()
                 if "erro" not in dados:
+                    CONSULTAS_VIACEP.labels("ok").inc()
                     return dados
+                CONSULTAS_VIACEP.labels("nao_encontrado").inc()
+                return {}
     except (httpx.RequestError, httpx.TimeoutException):
-        pass
+        CONSULTAS_VIACEP.labels("falha").inc()
+        return {}
+    CONSULTAS_VIACEP.labels("falha").inc()
     return {}
 
 
@@ -226,6 +333,8 @@ async def registrar_denuncia(
     }
 
     await run_in_threadpool(salvar_denuncia, denuncia)
+    DENUNCIAS_REGISTRADAS.inc()
+    log_evento("denuncia_registrada", protocolo=denuncia["protocolo"])
 
     return {
         "sucesso": True,
