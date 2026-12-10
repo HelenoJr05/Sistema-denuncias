@@ -90,7 +90,7 @@ jobs:
 
       # 1) Constrói a imagem apenas localmente: nada é publicado antes da varredura
       - name: Build da imagem (sem publicar)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
