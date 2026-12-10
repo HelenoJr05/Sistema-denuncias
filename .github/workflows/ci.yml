@@ -6,9 +6,31 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    # PostgreSQL descartável só para os testes de persistência
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: denuncias
+          POSTGRES_PASSWORD: denuncias
+          POSTGRES_DB: denuncias
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U denuncias -d denuncias"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql://denuncias:denuncias@localhost:5432/denuncias
 
     steps:
       - name: Baixar código
@@ -31,3 +53,45 @@ jobs:
       - name: Rodar testes (pytest)
         run: |
           pytest
+
+  # ───────────── DevSecOps ─────────────
+
+  # SAST: análise estática do código-fonte em busca de padrões inseguros
+  # (eval, senha fixa no código, SQL montado por concatenação, etc.)
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: SAST com Bandit (falha em severidade média ou alta)
+        run: |
+          pip install bandit==1.9.4
+          bandit -r main.py -ll
+
+  # Dependências, segredos e configuração de infraestrutura
+  dependencias:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Vulnerabilidades nas dependências (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
+      - name: Segredos no código e má configuração do Dockerfile (Trivy)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.58.1 \
+            fs --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .

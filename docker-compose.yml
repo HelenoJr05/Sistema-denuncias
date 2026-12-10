@@ -1,0 +1,115 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: sistema-denuncias-db
+    environment:
+      POSTGRES_USER: denuncias
+      POSTGRES_DB: denuncias
+      # Senha vem do ambiente (.env local ou gerada pelo pipeline); nada de segredo no código.
+      # O valor padrão serve só para desenvolvimento local.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-denuncias_dev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U denuncias -d denuncias"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    # Em deploy, a imagem vem do GHCR na versão escolhida (APP_TAG).
+    # Em desenvolvimento, "docker compose up --build" constrói a imagem localmente.
+    image: ghcr.io/${GHCR_OWNER:-helenojr05}/sistema-denuncias:${APP_TAG:-latest}
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_TAG:-dev}
+    container_name: sistema-denuncias
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql://denuncias:${POSTGRES_PASSWORD:-denuncias_dev}@db:5432/denuncias
+      APP_VERSION: ${APP_TAG:-dev}
+      # Usado apenas por versões anteriores à 1.2.0 (persistência em JSON), para o rollback.
+      DENUNCIAS_FILE: /data/denuncias.json
+    volumes:
+      - denuncias_data:/data
+    labels:
+      # Marca o container para o Promtail coletar os logs (perfil "observability")
+      logging: promtail
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ───────────── Observabilidade (suba com: docker compose --profile observability up -d) ─────────────
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.2.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-loki
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.2.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-promtail
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./observability/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      # Somente leitura: o Promtail só descobre os containers e lê seus logs
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: ["observability"]
+    container_name: sistema-denuncias-grafana
+    environment:
+      # Senha vem do ambiente (.env); o padrão vale só para demonstração local.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      # Visualização do dashboard sem login (somente leitura, só em localhost)
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/denuncias.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  denuncias_data:
+  prometheus_data:
+  loki_data:
+  grafana_data:
