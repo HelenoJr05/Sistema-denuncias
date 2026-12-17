@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 # Versão da aplicação (injetada pelo pipeline de CD; "dev" em builds locais)
 ARG APP_VERSION=dev
